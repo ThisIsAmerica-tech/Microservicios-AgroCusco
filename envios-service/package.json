@@ -1,0 +1,15 @@
+{
+  "name": "envios-service",
+  "version": "1.0.0",
+  "description": "Microservicio de envíos y logística - AgroCusco Directo",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/envios.test.js"
+  },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2"
+  }
+}
