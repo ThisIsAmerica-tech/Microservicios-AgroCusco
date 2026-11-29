@@ -23,7 +23,7 @@ Cusco, 2026
 
 AgroCusco Directo es una plataforma web que conecta directamente a los pequeños productores agrícolas de la región Cusco con restaurantes, comercios y familias. La idea es que el agricultor deje de depender de intermediarios y reciba un precio justo, y que quien compra pueda ver qué productos hay disponibles y de dónde vienen. Se pensó como una solución liviana, porque en las zonas rurales la conexión a Internet no siempre es buena.
 
-El sistema está hecho con microservicios: usuarios, productos, pedidos y notificaciones. Cada uno se desarrolla, se prueba y se ejecuta por separado, y se comunican entre sí por HTTP. En este informe se explica cómo se planteó el proyecto, cómo trabajamos en GitHub, cómo quedó cada servicio, las pruebas que hicimos y cómo se contenerizó todo con Docker.
+El sistema está hecho con microservicios: usuarios, productos, pedidos, envíos y notificaciones. Cada uno se desarrolla, se prueba y se ejecuta por separado, y se comunican entre sí por HTTP. En este informe se explica cómo se planteó el proyecto, cómo trabajamos en GitHub, cómo quedó cada servicio, las pruebas que hicimos y cómo se contenerizó todo con Docker.
 
 ## 2. Contexto y problemática
 
@@ -43,16 +43,19 @@ Para cuidar el consumo de datos, los servicios intercambian mensajes JSON peque�
 
 ## 5. Microservicios
 
-Identificamos cuatro servicios, cada uno con una función concreta:
+Identificamos cinco servicios, cada uno con una función concreta:
 
 | Microservicio | Tecnología | Puerto local | Responsabilidad |
 |---|---|---|---|
 | usuarios-service | Node.js / Express | 8001 | Registro, autenticación (login) y roles: productor, comprador y administrador. |
 | productos-service | Node.js / Express, MySQL | 8002 | Publicación, categorías, precios y control de stock del catálogo agrícola. |
 | pedidos-service | Node.js / Express | 8003 | Creación y seguimiento de pedidos, con validación automática de stock. |
+| envios-service | Node.js / Express | 8006 | Despacho y seguimiento de pedidos: dirección de entrega, costo por zona de Cusco, repartidor y estados del envío. |
 | notificaciones-service | Python / FastAPI | 8004 | Envío y registro de alertas por pedidos nuevos y cambios de estado. |
 
 La comunicación es síncrona, con peticiones HTTP entre servicios. Cuando llega un pedido, pedidos-service consulta a usuarios-service (`GET /usuarios/:id`) para validar al comprador, consulta y actualiza el stock en productos-service, y envía el aviso a notificaciones-service. Si notificaciones falla, el pedido no se cancela: solo se deja un aviso en la consola.
+
+Cuando el pago de un pedido se confirma, envios-service crea el envío: comprueba en pedidos-service que el pedido exista y en pagos-service que el pago esté confirmado. Cada vez que el envío cambia de estado, actualiza el pedido (En camino, Entregado) y avisa al comprador mediante notificaciones-service.
 
 ## 6. Repositorio y trabajo en equipo
 
@@ -68,6 +71,7 @@ En la captura siguiente se ve el repositorio con los 3 forks y las carpetas de l
 | #2 | usuarios-service | feature/usuarios-service | 3 |
 | #3 | productos-service | productos | 3 |
 | #4 | notificaciones-service | feature/notificaciones-service | 3 |
+| #5 | envios-service | feature/envios-service | 4 |
 
 La siguiente captura muestra el Pull Request n.º 2, «feat: agrega usuarios-service», ya fusionado en main. Se puede ver su descripción y los tres commits que incluye.
 
@@ -340,6 +344,49 @@ def obtener_notificaciones(usuario: str):
     return {"usuario": usuario, "notificaciones": user_notifs, "total": len(user_notifs)}
 ```
 
+### 7.5 envios-service
+
+Gestiona el despacho y el seguimiento de cada pedido, desde el agricultor hasta el comprador. Está hecho en Node.js con Express y guarda los envíos en memoria. Igual que pedidos-service, separa las llamadas a los otros servicios en `src/clientes.js`, con un tiempo máximo de espera de 5 segundos. Solo crea un envío si el pedido existe y su pago está confirmado en pagos-service.
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | /health | Responde 200 con el nombre del servicio. |
+| GET | /envios/zonas | Lista las zonas de Cusco cubiertas y su costo de envío. |
+| POST | /envios | Crea un envío (pedido_id, dirección, zona y repartidor opcional). Devuelve 201; 400 si los datos o la zona no son válidos o el pago no está confirmado; 404 si el pedido no existe; 409 si ya tiene un envío activo; 503 si pedidos o pagos no responden. |
+| GET | /envios | Lista los envíos; acepta el filtro `?estado=`. |
+| GET | /envios/:id | Consulta un envío (200 o 404). |
+| GET | /envios/pedido/:pedido_id | Devuelve los envíos de un pedido. |
+| PATCH | /envios/:id/estado | Cambia el estado respetando las transiciones permitidas. |
+| DELETE | /envios/:id | Cancela un envío que todavía está en preparación. |
+
+Un envío empieza en `preparando`, pasa a `en_camino` (solo si tiene repartidor asignado) y termina en `entregado`. Solo se puede cancelar antes del despacho; en ese caso queda como `cancelado` y se conserva su historial. El costo depende de la zona: Cusco S/ 5, Wánchaq y Santiago S/ 6, San Sebastián S/ 7, San Jerónimo S/ 8, Poroy y Saylla S/ 10, y Ccorca S/ 15.
+
+```js
+const TRANSICIONES = {
+  'preparando': ['en_camino'],
+  'en_camino': ['entregado'],
+};
+
+app.patch('/envios/:id/estado', async (req, res) => {
+  const envio = buscar(req.params.id);
+  if (!envio) return res.status(404).json({ error: 'Envío no encontrado' });
+  const { estado: nuevo, repartidor } = req.body || {};
+  if (!(TRANSICIONES[envio.estado] || []).includes(nuevo)) {
+    return res.status(400).json({ error: `No se puede pasar de ${envio.estado} a ${nuevo}` });
+  }
+  const asignado = repartidor ? repartidor.trim() : envio.repartidor;
+  if (nuevo === 'en_camino' && !asignado) {
+    return res.status(400).json({ error: 'Asigna un repartidor antes de despachar' });
+  }
+  envio.repartidor = asignado;
+  envio.estado = nuevo;
+  envio.historial.push({ estado: nuevo, fecha: new Date().toISOString() });
+  await clientes.actualizarEstadoPedido(envio.pedido_id, ESTADO_PEDIDO[nuevo]);
+  await avisar(envio);
+  res.json(envio);
+});
+```
+
 ## 8. Pruebas
 
 En usuarios-service y pedidos-service las pruebas se hacen con el ejecutor de pruebas que trae Node (`node --test`) y el módulo `node:assert`, sin instalar nada más. Cada prueba levanta el servidor en un puerto libre y reinicia los datos antes de correr, así que no dependen unas de otras. En notificaciones-service se usa pytest con el TestClient de FastAPI, y en productos-service Jest con Supertest. Las pruebas de Node se ejecutan con `npm test` y las de Python con `pytest`.
@@ -473,6 +520,29 @@ Al ejecutar `npm test` pasan las 2 pruebas. En la misma captura se ve el commit 
 
 ![Ejecución de npm test en productos-service y commit de las pruebas](docs/img/pruebas-productos-jest.png)
 
+### 8.5 Pruebas de envios-service
+
+Igual que en pedidos-service, se usa `node --test` y se simulan pedidos-service, pagos-service y notificaciones-service reemplazando las funciones de `clientes.js`. Al ejecutar `npm test` dentro de la carpeta envios-service pasan las 14 pruebas, sin fallos:
+
+![Ejecución de npm test en envios-service: 14 pruebas aprobadas](docs/img/npm-test-envios.png)
+
+| N.º | Prueba | Comportamiento que se espera |
+|---|---|---|
+| 1 | GET /health responde OK | Estado 200 y service igual a envios-service. |
+| 2 | Crear envío con pago confirmado | Estado 201, estado preparando, costo según la zona y una notificación al comprador. |
+| 3 | Datos inválidos | Estado 400. |
+| 4 | Zona fuera de cobertura | Estado 400. |
+| 5 | Pedido inexistente | Estado 404. |
+| 6 | Pago no confirmado | Estado 400 y no se crea el envío. |
+| 7 | Pedido con envío activo | Estado 409. |
+| 8 | Servicio de pedidos caído | Estado 503. |
+| 9 | Consultar por id y por pedido | Estado 200 si existe y 404 si no existe. |
+| 10 | Despachar sin repartidor | Estado 400. |
+| 11 | Flujo completo | preparando → en_camino → entregado; se actualiza el pedido y se notifica en cada paso. |
+| 12 | Transición inválida | Estado 400 al pasar de preparando a entregado. |
+| 13 | Cancelar en preparación | Estado 200, queda cancelado y se puede crear otro envío. |
+| 14 | Cancelar después del despacho | Estado 400. |
+
 ## 9. Docker
 
 Cada microservicio tiene su propio Dockerfile. En los de Node se copian primero los archivos `package*.json` y se instalan las dependencias, para que Docker reutilice esa capa mientras no cambien; en usuarios y pedidos se instala con `--omit=dev` para no meter dependencias de desarrollo. También hay un `.dockerignore` que deja fuera `node_modules` y el archivo `.env`. A continuación se ve el commit con el Dockerfile de usuarios.
@@ -540,7 +610,7 @@ Con eso, el resumen por integrante es el siguiente:
 
 | Integrante | Cuenta de GitHub | Commits | Trabajo |
 |---|---|---|---|
-| Andrea Alejandra Hermoza Guevara | 72373062-lang | 3 | pedidos-service: endpoints, 10 pruebas y Dockerfile |
+| Andrea Alejandra Hermoza Guevara | 72373062-lang | 7 | pedidos-service: endpoints, 10 pruebas y Dockerfile; envios-service: endpoints, 14 pruebas, Dockerfile y documentación |
 | Francys Raúl Tejada Taco | pachiskt | 3 | usuarios-service: endpoints, 8 pruebas y Dockerfile |
 | Beder Edison Achiri Sillo | jotaa7776 y ThisIsAmerica-tech | 6 | productos-service: estructura base, conexión a MySQL, pruebas con Jest y limpieza del repositorio; además creó el repositorio, hizo el commit inicial y fusionó los Pull Requests |
 | Wilder Ronald Ccasani Quispe | WilderCCasani | 3 | notificaciones-service: endpoints, pruebas y Dockerfile |
