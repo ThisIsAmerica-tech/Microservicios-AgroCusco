@@ -39,7 +39,7 @@ const clientes = {
       await fetch(`${NOTIFICACIONES_URL}/notificaciones`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ usuario_id, mensaje }),
+        body: JSON.stringify({ usuario: String(usuario_id), mensaje }),
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch (e) {
