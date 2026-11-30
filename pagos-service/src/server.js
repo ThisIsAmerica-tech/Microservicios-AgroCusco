@@ -126,7 +126,7 @@ app.patch('/pagos/:id/estado', async (req, res) => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          pedido_id: pagoActual.pedido_id,
+          usuario: String(pagoActual.pedido_id), tipo: 'PAGO',
           mensaje: `Pago #${pagoActual.id} confirmado por S/ ${pagoActual.monto}`
         })
       }).catch(() => {});

@@ -50,7 +50,7 @@ app.patch('/productos/:id/stock', async (req, res) => {
     const { cantidad } = req.body; // Cantidad a descontar o sumar
     try {
         const [result] = await dbPool.query(
-            'UPDATE productos SET stock = stock - ? WHERE id = ?',
+            'UPDATE productos SET stock = stock + ? WHERE id = ?',
             [cantidad, req.params.id]
         );
         if (result.affectedRows === 0) return res.status(404).json({ error: "Producto no encontrado" });
@@ -63,6 +63,8 @@ app.patch('/productos/:id/stock', async (req, res) => {
 app.get('/health', (req, res) => {
     res.status(200).json({ status: "OK", service: "productos-service" });
 });
+
+app.get('/productos/:id',async(req,res)=>{const[r]=await dbPool.query('SELECT * FROM productos WHERE id = ?',[req.params.id]);if(!r.length)return res.status(404).json({error:'Producto no encontrado'});res.json(r[0]);});
 
 app.listen(PORT, () => {
     console.log(`Servidor de productos corriendo en el puerto ${PORT}`);
