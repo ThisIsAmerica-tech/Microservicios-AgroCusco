@@ -614,7 +614,7 @@ Con eso, el resumen por integrante es el siguiente:
 | Francys Raúl Tejada Taco | pachiskt | 3 | usuarios-service: endpoints, 8 pruebas y Dockerfile |
 | Beder Edison Achiri Sillo | jotaa7776 y ThisIsAmerica-tech | 6 | productos-service: estructura base, conexión a MySQL, pruebas con Jest y limpieza del repositorio; además creó el repositorio, hizo el commit inicial y fusionó los Pull Requests |
 | Wilder Ronald Ccasani Quispe | WilderCCasani | 3 | notificaciones-service: endpoints, pruebas y Dockerfile |
-| Albert Levita Zea | AlbertLevita | 1 | README.md con el informe del proyecto y pruebas |
+| Albert Levita Zea | AlbertLevita | 4 | README.md con el informe del proyecto y pruebas |
 
 ## 12. Conclusiones
 
