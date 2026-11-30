@@ -621,3 +621,20 @@ Con eso, el resumen por integrante es el siguiente:
 Separar el sistema en microservicios nos permitió repartir el trabajo: cada integrante se encargó de un servicio y pudo avanzar sin esperar a los demás. Trabajar con forks y Pull Requests nos obligó a revisar los cambios antes de unirlos y dejó un historial claro de quién hizo qué.
 
 Las pruebas nos ayudaron a comprobar tanto los casos que salen bien como los errores (datos inválidos, stock insuficiente, servicios caídos), y Docker permite que todos ejecutemos los servicios en el mismo entorno. Como mejoras pendientes están guardar usuarios, pedidos y notificaciones en una base de datos, completar la actualización de productos, y dejar funcionando el docker-compose y la pipeline de GitHub Actions.
+
+## Integración End-to-End (6 Microservicios)
+
+| Servicio | Puerto | Stack | Rol en el flujo E2E |
+| :--- | :---: | :--- | :--- |
+| `usuarios-service` | 8001 | Node.js / Express | Registro y validación de compradores y productores |
+| `productos-service` | 8002 | Node.js / Express / MySQL | Catálogo agrícola, consulta por ID y descuento de stock |
+| `pedidos-service` | 8003 | Node.js / Express | Creación de pedidos validando usuario, producto y stock |
+| `notificaciones-service` | 8004 | Python / FastAPI | Registro y consulta de notificaciones por usuario |
+| `pagos-service` | 8005 | Node.js / Express / MySQL | Registro y confirmación de pagos (`yape`, `plin`, `tarjeta`, `contra_entrega`) |
+| `envios-service` | 8006 | Node.js / Express | Programación de despacho y cálculo de tarifa por zona |
+
+### Ejecución local de la prueba E2E
+
+```bash
+node integracion-e2e.js
+```
