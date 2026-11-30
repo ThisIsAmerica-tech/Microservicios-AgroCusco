@@ -1,5 +1,6 @@
 const express = require('express');
 const clientes = require('./clientes');
+const { publicarMetricas } = require('./cloudwatch');
 
 const app = express();
 app.use(express.json());
@@ -43,7 +44,7 @@ const MENSAJES = {
 const entero = (n) => Number.isInteger(n);
 const texto = (s) => typeof s === 'string' && s.trim().length > 0;
 const normalizarZona = (z) =>
-  z.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  z.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
 const buscar = (id) => envios.find((e) => e.id === Number(id));
 
@@ -108,6 +109,11 @@ app.post('/envios', async (req, res) => {
   };
   envios.push(envio);
 
+  publicarMetricas('envios-service', [
+    { nombre: 'EnviosCreados', valor: 1, unidad: 'Count', dimensiones: [{ Name: 'Zona', Value: zonaNorm }] },
+    { nombre: 'CostoEnvio', valor: envio.costo_envio, unidad: 'None', dimensiones: [{ Name: 'Zona', Value: zonaNorm }] }
+  ]);
+
   await avisar(envio);
   res.status(201).json(envio);
 });
@@ -153,6 +159,14 @@ app.patch('/envios/:id/estado', async (req, res) => {
   envio.estado = nuevo;
   envio.historial.push({ estado: nuevo, fecha: new Date().toISOString() });
 
+  const metricasEstado = [
+    { nombre: 'CambioEstadoEnvio', valor: 1, unidad: 'Count', dimensiones: [{ Name: 'Estado', Value: nuevo }] }
+  ];
+  if (nuevo === 'entregado') {
+    metricasEstado.push({ nombre: 'EnviosEntregados', valor: 1, unidad: 'Count' });
+  }
+  publicarMetricas('envios-service', metricasEstado);
+
   await clientes.actualizarEstadoPedido(envio.pedido_id, ESTADO_PEDIDO[nuevo]);
   await avisar(envio);
   res.json(envio);
@@ -170,6 +184,10 @@ app.delete('/envios/:id', async (req, res) => {
 
   envio.estado = 'cancelado';
   envio.historial.push({ estado: 'cancelado', fecha: new Date().toISOString() });
+
+  publicarMetricas('envios-service', [
+    { nombre: 'EnviosCancelados', valor: 1, unidad: 'Count', dimensiones: [{ Name: 'Zona', Value: envio.zona }] }
+  ]);
 
   await avisar(envio);
   res.json(envio);
