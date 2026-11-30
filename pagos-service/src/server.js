@@ -1,6 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const mysql = require('mysql2/promise');
+const { publicarMetricas } = require('./cloudwatch');
 
 const app = express();
 app.use(express.json());
@@ -41,6 +42,12 @@ app.post('/pagos', async (req, res) => {
       'INSERT INTO pagos (pedido_id, monto, metodo, codigo_operacion) VALUES (?, ?, ?, ?)',
       [pedido_id, monto, metodo, codigo_operacion]
     );
+
+    publicarMetricas('pagos-service', [
+      { nombre: 'PagosRegistrados', valor: 1, unidad: 'Count', dimensiones: [{ Name: 'Metodo', Value: metodo }] },
+      { nombre: 'MontoRegistrado', valor: monto, unidad: 'None', dimensiones: [{ Name: 'Metodo', Value: metodo }] }
+    ]);
+
     res.status(201).json({
       id: result.insertId,
       pedido_id,
@@ -121,7 +128,15 @@ app.patch('/pagos/:id/estado', async (req, res) => {
       [estado, codigo_operacion || null, req.params.id]
     );
 
+    const metricasEstado = [
+      { nombre: 'CambioEstadoPago', valor: 1, unidad: 'Count', dimensiones: [{ Name: 'Estado', Value: estado }] }
+    ];
+
     if (estado === 'confirmado') {
+      metricasEstado.push(
+        { nombre: 'PagosConfirmados', valor: 1, unidad: 'Count' },
+        { nombre: 'MontoConfirmado', valor: Number(pagoActual.monto), unidad: 'None' }
+      );
       fetch(NOTIFICACIONES_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -130,7 +145,11 @@ app.patch('/pagos/:id/estado', async (req, res) => {
           mensaje: `Pago #${pagoActual.id} confirmado por S/ ${pagoActual.monto}`
         })
       }).catch(() => {});
+    } else if (estado === 'fallido') {
+      metricasEstado.push({ nombre: 'PagosFallidos', valor: 1, unidad: 'Count' });
     }
+
+    publicarMetricas('pagos-service', metricasEstado);
 
     res.json({ id: Number(req.params.id), estado_anterior: pagoActual.estado, estado_nuevo: estado });
   } catch (err) {
@@ -150,6 +169,7 @@ app.delete('/pagos/:id', async (req, res) => {
     }
 
     await pool.query('DELETE FROM pagos WHERE id = ?', [req.params.id]);
+    publicarMetricas('pagos-service', [{ nombre: 'PagosEliminados', valor: 1, unidad: 'Count' }]);
     res.json({ mensaje: 'Pago eliminado correctamente' });
   } catch (err) {
     res.status(500).json({ error: 'Error al eliminar el pago', detalle: err.message });
